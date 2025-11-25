@@ -1,4 +1,4 @@
-import React, { useState } from 'react'; // ✅ Removed useEffect
+import React, { useState } from 'react';
 import axios from "axios";
 import { useSelector, useDispatch } from "react-redux";
 import { addPlaylist, removePlaylist, updatePlaylist } from '../store/playlistSlice';
@@ -12,30 +12,69 @@ const Playlists = () => {
 
   const playlists = useSelector((state) => state.playlists.list);
   const API_URL = import.meta.env.VITE_BACKEND_URL;
+  const { user } = useSelector((state) => state.user);
 
   const dispatch = useDispatch();
 
-  // ❌ REMOVED: loading state (not needed, playlists already loaded in Auth3)
-  // ❌ REMOVED: fetchPlaylists (empty function)
-  // ❌ REMOVED: useEffect (unnecessary)
+  // ✅ Check if user is in demo/test mode
+  const isDemoUser = user?.id === -1;
 
   const createPlaylist = async (e) => {
     e.preventDefault();
     if (!newPlaylistName.trim()) return;
 
     try {
-      const response = await axios.post(
-        `${API_URL}/playlists`,
-        { name: newPlaylistName },
-        {
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
-          },
-        }
-      );
+      // ✅ Get userId from localStorage (set during Auth3 login)
+      const userId = localStorage.getItem("userId");
+      
+      if (!userId && !isDemoUser) {
+        alert("User ID not found. Please log in again.");
+        return;
+      }
 
-      // ✅ Just add to Redux - no user update needed
-      dispatch(addPlaylist(response.data));
+      let playlistData = { name: newPlaylistName, id: Date.now() };
+
+      if (!isDemoUser) {
+        const response = await axios.post(
+          `${API_URL}/playlists`,
+          { 
+            name: newPlaylistName,
+            user_id: userId // ✅ Use user_id (snake_case to match DB column)
+          },
+          {
+            headers: {
+              Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+              "Content-Type": "application/json",
+            },
+          }
+        );
+        playlistData = response.data;
+
+        // ✅ NEW: Immediately patch the user to add this playlist
+        try {
+          console.log("🎵 Adding playlist to user...");
+          await axios.patch(
+            `${API_URL}/user/${userId}`,
+            {
+              playlistToAdd: [playlistData.id] // ✅ Add the newly created playlist ID
+            },
+            {
+              headers: {
+                Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+                "Content-Type": "application/json",
+              },
+            }
+          );
+          console.log("✅ Playlist associated with user successfully");
+        } catch (patchError) {
+          console.error("⚠️ Failed to associate playlist with user:", patchError.response?.data || patchError.message);
+          alert("Playlist created but failed to associate with user. Please try again.");
+          // Don't return here - playlist is still created in DB
+        }
+      }
+
+      // ✅ Always dispatch to Redux
+      dispatch(addPlaylist(playlistData));
       setNewPlaylistName("");
       setShowCreateForm(false);
 
@@ -45,22 +84,23 @@ const Playlists = () => {
     }
   };
 
-  // ❌ REMOVED: updateUserInRedux function (not needed anymore)
-
   const deletePlaylist = async (playlistId) => {
     if (!confirm('Are you sure you want to delete this playlist?')) return;
 
     try {
-      await axios.delete(
-        `${API_URL}/playlists/${playlistId}`,
-        {
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
-          },
-        }
-      );
+      // ✅ Only make API call if not demo user
+      if (!isDemoUser) {
+        await axios.delete(
+          `${API_URL}/playlists/${playlistId}`,
+          {
+            headers: {
+              Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+            },
+          }
+        );
+      }
 
-      // ✅ Just remove from Redux - no user update needed
+      // ✅ Always dispatch to Redux
       dispatch(removePlaylist(playlistId));
 
     } catch (error) {
@@ -76,23 +116,30 @@ const Playlists = () => {
 
   const handleUpdatePlaylist = async (playlistId, updatedData) => {
     try {
-      const response = await axios.patch(
-        `${API_URL}/playlists/${playlistId}`,
-        updatedData,
-        {
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
-            "Content-Type": "application/json",
-          },
-        }
-      );
+      // ✅ Only make API call if not demo user
+      let updatedPlaylist = { ...selectedPlaylist, ...updatedData };
 
-      if (response.status === 200) {
+      if (!isDemoUser) {
+        const response = await axios.patch(
+          `${API_URL}/playlists/${playlistId}`,
+          updatedData,
+          {
+            headers: {
+              Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+              "Content-Type": "application/json",
+            },
+          }
+        );
+        updatedPlaylist = response.data;
+      }
+
+      if (updatedPlaylist) {
+        // ✅ Always dispatch to Redux
         dispatch(updatePlaylist({
           playlistId: playlistId,
-          updatedPlaylist: response.data
+          updatedPlaylist: updatedPlaylist
         }));
-        setSelectedPlaylist(response.data);
+        setSelectedPlaylist(updatedPlaylist);
       }
     } catch (error) {
       console.error('Error updating playlist:', error.response?.data || error.message);

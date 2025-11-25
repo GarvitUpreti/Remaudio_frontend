@@ -1,27 +1,41 @@
 import React, { useState } from 'react';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux'; // ✅ Added useSelector
 import { setUser } from '../store/userSlice';
 import { addSong } from '../store/songSlice';
 import axios from 'axios';
 
 const Upload = () => {
   const dispatch = useDispatch();
+  const { user } = useSelector((state) => state.user); // ✅ Get user from Redux
+  
   const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
-  const [processingStatus, setProcessingStatus] = useState(''); // ✅ NEW: Track what's happening
+  const [processingStatus, setProcessingStatus] = useState('');
   const [uploadedFiles, setUploadedFiles] = useState([]);
   const [uploadedSong, setUploadedSong] = useState([]);
   const [uploadErrors, setUploadErrors] = useState([]);
   const [currentUploadingFile, setCurrentUploadingFile] = useState('');
   const API_URL = import.meta.env.VITE_BACKEND_URL;
 
-  // ✅ FIXED: Match backend limit (100MB)
   const MAX_FILE_SIZE = 100 * 1024 * 1024;
+
+  // ✅ Check if user is in guest mode
+  const isGuestUser = user?.id === -1;
+
+  // ✅ NEW: Alert function for guest users
+  const showGuestAlert = () => {
+    alert('This feature is not available for guest mode');
+    return;
+  };
 
   const handleDrag = (e) => {
     e.preventDefault();
     e.stopPropagation();
+    
+    // ✅ Block drag for guest users
+    if (isGuestUser) return;
+
     if (e.type === "dragenter" || e.type === "dragover") {
       setDragActive(true);
     } else if (e.type === "dragleave") {
@@ -32,6 +46,14 @@ const Upload = () => {
   const handleDrop = (e) => {
     e.preventDefault();
     e.stopPropagation();
+    
+    // ✅ Block drop for guest users
+    if (isGuestUser) {
+      showGuestAlert();
+      setDragActive(false);
+      return;
+    }
+
     setDragActive(false);
 
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -42,6 +64,13 @@ const Upload = () => {
 
   const handleChange = (e) => {
     e.preventDefault();
+    
+    // ✅ Block file selection for guest users
+    if (isGuestUser) {
+      showGuestAlert();
+      return;
+    }
+
     if (e.target.files && e.target.files.length > 0) {
       handleFiles(e.target.files);
     }
@@ -67,7 +96,7 @@ const Upload = () => {
         continue;
       }
 
-      // ✅ Check if file is empty
+      // Check if file is empty
       if (file.size === 0) {
         const errorMsg = `${file.name} is empty`;
         setUploadErrors(prev => [...prev, errorMsg]);
@@ -115,12 +144,11 @@ const Upload = () => {
 
     setUploading(true);
     setUploadProgress(0);
-    setProcessingStatus(''); // ✅ Reset processing status
+    setProcessingStatus('');
     setCurrentUploadingFile(file.name);
 
     const cancelTokenSource = axios.CancelToken.source();
 
-    // ✅ Log upload start
     console.log('='.repeat(60));
     console.log('🎵 Starting upload:', file.name);
     console.log('📊 File size:', (file.size / 1024 / 1024).toFixed(2), 'MB');
@@ -136,7 +164,7 @@ const Upload = () => {
             'Authorization': `Bearer ${localStorage.getItem('accessToken')}`,
             'Content-Type': 'multipart/form-data',
           },
-          timeout: 600000, // 10 minutes
+          timeout: 600000,
           cancelToken: cancelTokenSource.token,
           maxContentLength: Infinity,
           maxBodyLength: Infinity,
@@ -145,9 +173,8 @@ const Upload = () => {
               const progress = (progressEvent.loaded / progressEvent.total) * 100;
               setUploadProgress(Math.round(progress));
 
-              // ✅ Show processing message when upload reaches 100%
               if (progress === 100) {
-                setProcessingStatus('Uploading to cloud storage...  PLease wait... ');
+                setProcessingStatus('Uploading to cloud storage...  Please wait... ');
                 console.log('✅ Data sent to server, waiting for processing...');
               } else if (progress > 50) {
                 setProcessingStatus('Uploading...');
@@ -157,11 +184,9 @@ const Upload = () => {
         }
       );
 
-      // ✅ Server responded, update status
       setProcessingStatus('Saving song...');
       console.log('📦 Server response received:', response.status);
 
-      // ✅ CRITICAL: Validate response data
       if (!response.data) {
         console.error('❌ No data in response');
         throw new Error('Server returned empty response');
@@ -169,7 +194,6 @@ const Upload = () => {
 
       console.log('📦 Response data:', response.data);
 
-      // ✅ Validate required fields
       if (!response.data.id) {
         console.error('❌ Missing song ID in response');
         throw new Error('Server response missing song ID');
@@ -193,25 +217,20 @@ const Upload = () => {
         console.log('🎵 Song Name:', result.name);
         console.log('🔗 Audio URL:', result.audioURL);
 
-        // ✅ Update Redux store
         dispatch(addSong(result));
         console.log('✅ Song added to Redux store');
 
-        // ✅ Update uploaded files list
         const newFileId = result.id;
         setUploadedFiles(prev => {
           const newFiles = [...prev, newFileId];
-          // Call updateUserInRedux after state is updated
           setTimeout(() => updateUserInRedux(newFiles), 0);
           return newFiles;
         });
 
         setUploadedSong(prev => [...prev, result.name]);
 
-        // ✅ Clear errors for this file
         setUploadErrors(prev => prev.filter(error => !error.includes(file.name)));
 
-        // ✅ Set success status
         setProcessingStatus('Upload complete! ✓');
         console.log('='.repeat(60));
         console.log('🎉 Upload process completed successfully');
@@ -237,17 +256,14 @@ const Upload = () => {
       } else if (error.response?.status === 401) {
         errorMessage += 'Authentication failed. Please login again.';
       } else if (error.response?.status === 400) {
-        // ✅ Capture backend error message
         const backendMessage = error.response?.data?.message || error.response?.data?.error;
         errorMessage += backendMessage || 'Invalid request. Please check the file.';
         console.error('Backend error:', backendMessage);
       } else if (error.response?.status === 500) {
-        // ✅ Capture backend error message
         const backendMessage = error.response?.data?.message || error.response?.data?.error;
         errorMessage += backendMessage || 'Server error. Please try again later.';
         console.error('Backend error:', backendMessage);
       } else if (error.response?.data?.message) {
-        // ✅ Generic backend error message
         errorMessage += error.response.data.message;
         console.error('Backend message:', error.response.data.message);
       } else if (error.message) {
@@ -268,13 +284,12 @@ const Upload = () => {
 
       setProcessingStatus('Upload failed ✗');
     } finally {
-      // ✅ Delay before resetting to show final status
       setTimeout(() => {
         setUploading(false);
         setUploadProgress(0);
         setCurrentUploadingFile('');
         setProcessingStatus('');
-      }, 2000); // Show final status for 2 seconds
+      }, 2000);
     }
   };
 
@@ -290,8 +305,22 @@ const Upload = () => {
   return (
     <div
       className="px-4 py-6 sm:p-6 pb-24 sm:pb-6"
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => e.preventDefault()}
+      onDragOver={(e) => {
+        // ✅ Block drag for guest users
+        if (isGuestUser) {
+          e.preventDefault();
+          showGuestAlert();
+        } else {
+          e.preventDefault();
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        // ✅ Block drop for guest users
+        if (isGuestUser) {
+          showGuestAlert();
+        }
+      }}
     >
       <h1 className="text-2xl sm:text-3xl font-bold text-white mb-6">Upload Songs</h1>
 
@@ -299,12 +328,15 @@ const Upload = () => {
         {/* Upload Area */}
         <div className="mb-6 sm:mb-8">
           <div
-            className={`border-2 border-dashed rounded-lg p-6 sm:p-8 text-center transition-colors ${dragActive
+            className={`border-2 border-dashed rounded-lg p-6 sm:p-8 text-center transition-colors ${
+              isGuestUser
+                ? 'border-gray-600 opacity-50 cursor-not-allowed' // ✅ Disabled style for guests
+                : dragActive
                 ? 'border-blue-500 bg-blue-500/10'
                 : uploading
-                  ? 'border-yellow-500 bg-yellow-500/10'
-                  : 'border-gray-600 hover:border-gray-500'
-              }`}
+                ? 'border-yellow-500 bg-yellow-500/10'
+                : 'border-gray-600 hover:border-gray-500'
+            }`}
             onDragEnter={handleDrag}
             onDragLeave={handleDrag}
             onDragOver={handleDrag}
@@ -317,36 +349,46 @@ const Upload = () => {
               onChange={handleChange}
               accept="audio/*"
               multiple
-              disabled={uploading}
+              disabled={uploading || isGuestUser} // ✅ Disable for guests
             />
 
-            <label htmlFor="file-upload" className={uploading ? "cursor-not-allowed block" : "cursor-pointer block"}>
+            <label 
+              htmlFor="file-upload" 
+              className={
+                uploading || isGuestUser ? "cursor-not-allowed block" : "cursor-pointer block"
+              }
+            >
               <div className="text-4xl sm:text-6xl text-gray-400 mb-3 sm:mb-4">
-                {/* ✅ Change emoji based on status */}
-                {uploading && uploadProgress === 100 ? '⏳' : '🎵'}
+                {uploading && uploadProgress === 100 ? '⏳' : isGuestUser ? '🔒' : '🎵'}
               </div>
               <h3 className="text-lg sm:text-xl font-semibold text-white mb-2">
-                {uploading ? `Uploading ${currentUploadingFile}...` : 'Drop your music here'}
+                {isGuestUser 
+                  ? 'Upload not available in guest mode'
+                  : uploading ? `Uploading ${currentUploadingFile}...` : 'Drop your music here'
+                }
               </h3>
               <p className="text-gray-400 mb-3 sm:mb-4 text-sm sm:text-base px-2">
-                {/* ✅ Show processing status or progress */}
-                {uploading
+                {isGuestUser
+                  ? 'Sign up or log in to upload songs'
+                  : uploading
                   ? (processingStatus || `${uploadProgress}% complete`)
-                  : 'Or tap to browse files'}
+                  : 'Or tap to browse files'
+                }
               </p>
               <p className="text-xs sm:text-sm text-gray-500 px-2">
                 Supports audio files (Max: {MAX_FILE_SIZE / 1024 / 1024}MB)
               </p>
             </label>
 
-            {uploading && (
+            {uploading && !isGuestUser && (
               <div className="mt-4 sm:mt-6">
                 <div className="bg-gray-700 rounded-full h-2 sm:h-3 mx-4 sm:mx-8 overflow-hidden">
                   <div
-                    className={`h-2 sm:h-3 rounded-full transition-all duration-300 ${uploadProgress === 100
-                        ? 'bg-yellow-500 animate-pulse' // ✅ Pulsing when processing
+                    className={`h-2 sm:h-3 rounded-full transition-all duration-300 ${
+                      uploadProgress === 100
+                        ? 'bg-yellow-500 animate-pulse'
                         : 'bg-blue-500'
-                      }`}
+                    }`}
                     style={{ width: `${uploadProgress}%` }}
                   />
                 </div>

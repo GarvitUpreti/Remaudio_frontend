@@ -4,7 +4,7 @@ import { removeSong, setSongs } from "../store/songSlice";
 import { updatePlaylist } from "../store/playlistSlice";
 import { updateUser } from "../store/userSlice";
 import AddToPlaylistModal from "../components/AddToPlaylistModal";
-import MarqueeText from "./MarqueeText"; // Add this import
+import MarqueeText from "./MarqueeText";
 
 const Song = ({ song, onPlay, isCurrentSong }) => {
   const { isPlaying } = useSelector((state) => state.music);
@@ -21,7 +21,15 @@ const Song = ({ song, onPlay, isCurrentSong }) => {
   const menuRef = useRef(null);
   const [addToPlaylistModalOpen, setAddToPlaylistModalOpen] = useState(false);
   const API_URL = import.meta.env.VITE_BACKEND_URL;
-  const DEFAULT_SONG_ID = 2; // Change this to 2
+  const DEFAULT_SONG_ID = 2;
+
+  // ✅ Check if user is in guest mode
+  const isGuestUser = user?.id === -1;
+
+  // ✅ NEW: Alert function for guest users
+  const showGuestAlert = () => {
+    alert('This feature is not available in guest mode');
+  };
 
   // Close menu if clicked outside
   useEffect(() => {
@@ -59,15 +67,23 @@ const Song = ({ song, onPlay, isCurrentSong }) => {
 
   const handleDeleteSong = async (e) => {
     e.stopPropagation();
+
+    // ✅ Block delete for guest users
+    if (isGuestUser) {
+      showGuestAlert();
+      return;
+    }
+
     setIsDeleting(true);
     setMenuOpen(false);
 
     try {
       const accessToken = localStorage.getItem('accessToken');
       let response;
-      if (parseInt(song.id) === DEFAULT_SONG_ID) { // Change this to 3
-        alert("Default song will disapear as soon as you upload your first personal song.");
-
+      if (parseInt(song.id) === DEFAULT_SONG_ID) {
+        alert("Default song will disappear as soon as you upload your first personal song.");
+        setIsDeleting(false);
+        return;
       } else {
         response = await fetch(`${API_URL}/songs/${song.id}`, {
           method: 'DELETE',
@@ -76,12 +92,11 @@ const Song = ({ song, onPlay, isCurrentSong }) => {
             'Content-Type': 'application/json',
           },
         });
-      
 
-      if (!response.ok) {
-        throw new Error('Failed to delete song');
+        if (!response.ok) {
+          throw new Error('Failed to delete song');
+        }
       }
-    }
 
       dispatch(removeSong(song.id));
 
@@ -100,7 +115,6 @@ const Song = ({ song, onPlay, isCurrentSong }) => {
         }
       });
 
-      // alert('Song deleted successfully!');
     } catch (error) {
       console.error('Error deleting song:', error);
       alert('Failed to delete song. Please try again.');
@@ -110,12 +124,21 @@ const Song = ({ song, onPlay, isCurrentSong }) => {
   };
 
   const handleEditSong = (e) => {
+    e.stopPropagation();
+
+    // ✅ Block edit for guest users
+    if (isGuestUser) {
+      showGuestAlert();
+      setMenuOpen(false);
+      return;
+    }
+
     if (song.id == DEFAULT_SONG_ID) {
       alert("Default song cannot be edited please upload a personal song for this feature.");
       setMenuOpen(false);
       return;
     }
-    e.stopPropagation();
+
     setEditForm({
       name: song.name.replace(/\.[^/.]+$/, ""),
       artist: song.artist
@@ -126,6 +149,13 @@ const Song = ({ song, onPlay, isCurrentSong }) => {
 
   const handleUpdateSong = async (e) => {
     e.preventDefault();
+
+    // ✅ Double-check guest mode (safety check)
+    if (isGuestUser) {
+      showGuestAlert();
+      return;
+    }
+
     setIsUpdating(true);
 
     try {
@@ -196,12 +226,21 @@ const Song = ({ song, onPlay, isCurrentSong }) => {
   };
 
   const handleAddToPlaylist = (e) => {
+    e.stopPropagation();
+
+    // ✅ Block add to playlist for guest users
+    if (isGuestUser) {
+      showGuestAlert();
+      setMenuOpen(false);
+      return;
+    }
+
     if (song.id == DEFAULT_SONG_ID) {
       alert("Default song cannot be added to playlists please upload a personal song for this feature.");
       setMenuOpen(false);
       return;
     }
-    e.stopPropagation();
+
     setAddToPlaylistModalOpen(true);
     setMenuOpen(false);
   };
@@ -332,21 +371,26 @@ const Song = ({ song, onPlay, isCurrentSong }) => {
               }}
             >
               <button
-                className={`w-full text-left px-3 sm:px-4 py-2 hover:bg-gray-700 text-sm transition-colors ${isDeleting ? 'opacity-50 cursor-not-allowed' : ''}`}
+                className={`w-full text-left px-3 sm:px-4 py-2 hover:bg-gray-700 text-sm transition-colors ${isDeleting ? 'opacity-50 cursor-not-allowed' : ''} ${isGuestUser ? 'opacity-60 cursor-not-allowed' : ''}`}
                 onClick={handleDeleteSong}
-                disabled={isDeleting}
+                disabled={isDeleting || isGuestUser}
+                title={isGuestUser ? 'Not available in guest mode' : ''}
               >
                 {isDeleting ? 'Deleting...' : 'Delete Song'}
               </button>
               <button
-                className="w-full text-left px-3 sm:px-4 py-2 hover:bg-gray-700 text-sm transition-colors"
+                className={`w-full text-left px-3 sm:px-4 py-2 hover:bg-gray-700 text-sm transition-colors ${isGuestUser ? 'opacity-60 cursor-not-allowed' : ''}`}
                 onClick={handleAddToPlaylist}
+                disabled={isGuestUser}
+                title={isGuestUser ? 'Not available in guest mode' : ''}
               >
                 Add to Playlist
               </button>
               <button
-                className="w-full text-left px-3 sm:px-4 py-2 hover:bg-gray-700 text-sm transition-colors"
+                className={`w-full text-left px-3 sm:px-4 py-2 hover:bg-gray-700 text-sm transition-colors ${isGuestUser ? 'opacity-60 cursor-not-allowed' : ''}`}
                 onClick={handleEditSong}
+                disabled={isGuestUser}
+                title={isGuestUser ? 'Not available in guest mode' : ''}
               >
                 Edit Song
               </button>
@@ -357,7 +401,7 @@ const Song = ({ song, onPlay, isCurrentSong }) => {
       </div>
 
       {/* Edit Song Modal */}
-      {editModalOpen && (
+      {editModalOpen && !isGuestUser && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-gray-800 rounded-xl w-full max-w-sm sm:max-w-md lg:max-w-lg animate-fade-in">
             <div className="p-4 sm:p-6">
@@ -411,11 +455,13 @@ const Song = ({ song, onPlay, isCurrentSong }) => {
       )}
 
       {/* Add to Playlist Modal */}
-      <AddToPlaylistModal
-        isOpen={addToPlaylistModalOpen}
-        onClose={() => setAddToPlaylistModalOpen(false)}
-        song={song}
-      />
+      {!isGuestUser && (
+        <AddToPlaylistModal
+          isOpen={addToPlaylistModalOpen}
+          onClose={() => setAddToPlaylistModalOpen(false)}
+          song={song}
+        />
+      )}
 
       <style jsx>{`
         @keyframes fade-in {
