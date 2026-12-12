@@ -37,10 +37,7 @@ const Playlists = () => {
       if (!isDemoUser) {
         const response = await axios.post(
           `${API_URL}/playlists`,
-          { 
-            name: newPlaylistName,
-            user_id: userId // ✅ Use user_id (snake_case to match DB column)
-          },
+          { name: newPlaylistName },
           {
             headers: {
               Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
@@ -49,28 +46,6 @@ const Playlists = () => {
           }
         );
         playlistData = response.data;
-
-        // ✅ NEW: Immediately patch the user to add this playlist
-        try {
-          console.log("🎵 Adding playlist to user...");
-          await axios.patch(
-            `${API_URL}/user/${userId}`,
-            {
-              playlistToAdd: [playlistData.id] // ✅ Add the newly created playlist ID
-            },
-            {
-              headers: {
-                Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
-                "Content-Type": "application/json",
-              },
-            }
-          );
-          console.log("✅ Playlist associated with user successfully");
-        } catch (patchError) {
-          console.error("⚠️ Failed to associate playlist with user:", patchError.response?.data || patchError.message);
-          alert("Playlist created but failed to associate with user. Please try again.");
-          // Don't return here - playlist is still created in DB
-        }
       }
 
       // ✅ Always dispatch to Redux

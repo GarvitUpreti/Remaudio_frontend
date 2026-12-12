@@ -1,8 +1,11 @@
 // src/contexts/SocketContext.jsx
-import React, { createContext, useContext, useEffect, useState, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 
 const SocketContext = createContext();
+
+// Stable for this page load; lets the host reclaim its room after a socket reconnect.
+export const clientId = Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 export const useSocket = () => {
   const context = useContext(SocketContext);
@@ -16,126 +19,65 @@ export const SocketProvider = ({ children }) => {
   const [socket, setSocket] = useState(null);
   const [isConnected, setIsConnected] = useState(false);
   const [connectionError, setConnectionError] = useState(null);
-  const [networkStats, setNetworkStats] = useState({
-    rtt: 0,
-    averageRtt: 0,
-    jitter: 0,
-    lastUpdated: null
-  });
+  const offsetRef = useRef(0); // serverClock - localClock, in ms
 
-  const rttMeasurements = useRef([]);
-  const rttIntervalRef = useRef();
-
-  // RTT Measurement Function
-  const measureRTT = () => {
-    if (!socket || !isConnected) return;
-
-    const pingStart = performance.now();
-    const timeoutId = setTimeout(() => {
-      console.warn('RTT measurement timeout');
-    }, 5000);
-
-    socket.emit('rtt_ping', { timestamp: pingStart });
-
-    const handlePong = (data) => {
-      clearTimeout(timeoutId);
-      const pingEnd = performance.now();
-      const rtt = pingEnd - pingStart;
-
-      // Store RTT measurements (keep last 10)
-      rttMeasurements.current.push(rtt);
-      if (rttMeasurements.current.length > 10) {
-        rttMeasurements.current.shift();
-      }
-
-      // Calculate average and jitter
-      const measurements = rttMeasurements.current;
-      const averageRtt = measurements.reduce((a, b) => a + b, 0) / measurements.length;
-      const jitter = measurements.length > 1
-        ? Math.sqrt(measurements.reduce((sum, val) => sum + Math.pow(val - averageRtt, 2), 0) / measurements.length)
-        : 0;
-
-      setNetworkStats({
-        rtt,
-        averageRtt,
-        jitter,
-        lastUpdated: Date.now()
-      });
-
-      console.log(`📊 RTT: ${rtt.toFixed(1)}ms | Avg: ${averageRtt.toFixed(1)}ms | Jitter: ${jitter.toFixed(1)}ms`);
-
-      socket.off('rtt_pong', handlePong);
-    };
-
-    socket.on('rtt_pong', handlePong);
-  };
+  // Server clock estimate, shared by every device in a room.
+  const serverNow = useCallback(() => Date.now() + offsetRef.current, []);
 
   useEffect(() => {
-    console.log('🔌 Initializing socket connection...');
-
     const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
 
     const newSocket = io(backendUrl, {
       transports: ['websocket', 'polling'],
-      autoConnect: true,
       reconnection: true,
       reconnectionDelay: 1000,
-      reconnectionAttempts: 5,
       timeout: 20000,
     });
 
+    // NTP-style: offset = serverTime - midpoint of the round trip; keep the lowest-RTT sample.
+    const syncClock = async () => {
+      let bestRtt = Infinity;
+      for (let i = 0; i < 5; i++) {
+        try {
+          const t0 = Date.now();
+          const serverTime = await newSocket.timeout(2000).emitWithAck('time_sync');
+          const t1 = Date.now();
+          if (t1 - t0 < bestRtt) {
+            bestRtt = t1 - t0;
+            offsetRef.current = serverTime - (t0 + t1) / 2;
+          }
+        } catch {
+          // timed out sample, skip it
+        }
+      }
+    };
+
+    // ponytail: re-sync every minute; local clocks drift only a few ms per minute.
+    const clockInterval = setInterval(() => newSocket.connected && syncClock(), 60_000);
+
     newSocket.on('connect', () => {
-      console.log('✅ Socket connected:', newSocket.id);
       setIsConnected(true);
       setConnectionError(null);
-
-      // Start RTT measurements every 5 seconds (instead of 10)
-      measureRTT(); // Initial measurement
-      rttIntervalRef.current = setInterval(measureRTT, 5000);
+      syncClock();
     });
 
-    newSocket.on('disconnect', (reason) => {
-      console.log('❌ Socket disconnected:', reason);
-      setIsConnected(false);
-      if (rttIntervalRef.current) {
-        clearInterval(rttIntervalRef.current);
-      }
-    });
+    newSocket.on('disconnect', () => setIsConnected(false));
 
     newSocket.on('connect_error', (error) => {
-      console.error('🔴 Socket connection error:', error);
       setConnectionError(error.message);
       setIsConnected(false);
-    });
-
-    newSocket.on('reconnect', (attemptNumber) => {
-      console.log('🔄 Socket reconnected after', attemptNumber, 'attempts');
-      setIsConnected(true);
-      setConnectionError(null);
-      measureRTT(); // Measure RTT after reconnection
     });
 
     setSocket(newSocket);
 
     return () => {
-      console.log('🧹 Cleaning up socket connection...');
-      if (rttIntervalRef.current) {
-        clearInterval(rttIntervalRef.current);
-      }
+      clearInterval(clockInterval);
       newSocket.close();
     };
   }, []);
 
-  const value = {
-    socket,
-    isConnected,
-    connectionError,
-    networkStats,
-    measureRTT
-  };
-
   return (
-    <SocketContext.Provider value={value}>
+    <SocketContext.Provider value={{ socket, isConnected, connectionError, serverNow }}>
       {children}
     </SocketContext.Provider>
   );

@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux'; // ✅ Added useSelector
-import { setUser } from '../store/userSlice';
 import { addSong } from '../store/songSlice';
 import axios from 'axios';
 
@@ -107,37 +106,6 @@ const Upload = () => {
     }
   };
 
-  const updateUserInRedux = async (newFiles) => {
-    try {
-      const userId = localStorage.getItem('userId');
-      if (!userId) {
-        console.error('User id not found in localStorage');
-        return;
-      }
-
-      const response = await axios.patch(
-        `${API_URL}/user/${userId}`,
-        {
-          songToAdd: newFiles
-        },
-        {
-          headers: {
-            'Authorization': `Bearer ${localStorage.getItem('accessToken')}`,
-            'Content-Type': 'application/json',
-          },
-          timeout: 30000,
-        }
-      );
-
-      if (response.status === 200) {
-        dispatch(setUser(response.data));
-      }
-    } catch (error) {
-      console.error('Error updating user:', error);
-      setUploadErrors(prev => [...prev, 'Failed to update user profile']);
-    }
-  };
-
   const uploadFile = async (file) => {
     const formData = new FormData();
     formData.append('audio', file);
@@ -220,12 +188,7 @@ const Upload = () => {
         dispatch(addSong(result));
         console.log('✅ Song added to Redux store');
 
-        const newFileId = result.id;
-        setUploadedFiles(prev => {
-          const newFiles = [...prev, newFileId];
-          setTimeout(() => updateUserInRedux(newFiles), 0);
-          return newFiles;
-        });
+        setUploadedFiles(prev => [...prev, result.id]);
 
         setUploadedSong(prev => [...prev, result.name]);
 

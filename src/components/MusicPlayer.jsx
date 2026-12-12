@@ -13,17 +13,20 @@ import {
   playPreviousSong,
   setCurrentSong, // Add this action to clear current song
 } from '../store/musicSlice';
+import { AUDIO_ID } from '../hooks/useMultiplay';
 
 const MusicPlayer = () => {
   const dispatch = useDispatch();
   const {
-    songs,
     currentSong,
     currentVolume,
     currentlyPlayingOn,
     isPlaying,
     repeatMode,
+    multiplay,
   } = useSelector((state) => state.music);
+  // Followers mirror the host; their controls are locked and they never auto-advance.
+  const isFollower = multiplay.isActive && multiplay.role === 'follower';
 
   const audioRef = useRef(null);
   const [duration, setDuration] = useState(0);
@@ -67,6 +70,7 @@ const MusicPlayer = () => {
   };
 
   const handleEnded = () => {
+    if (isFollower) return;
     if (repeatMode === 'one') {
       // Replay current song
       if (audioRef.current) {
@@ -174,6 +178,7 @@ const MusicPlayer = () => {
       </button>
 
       <audio
+        id={AUDIO_ID}
         ref={audioRef}
         src={currentSong.audioURL}
         onTimeUpdate={handleTimeUpdate}
@@ -181,6 +186,7 @@ const MusicPlayer = () => {
         onEnded={handleEnded}
       />
 
+      <fieldset disabled={isFollower} className={`min-w-0 ${isFollower ? 'opacity-60' : ''}`} title={isFollower ? 'Controlled by the room host' : undefined}>
       {/* Mobile Layout */}
       <div className="block sm:hidden space-y-3 pr-8">
         {/* Progress Bar - Top */}
@@ -446,6 +452,7 @@ const MusicPlayer = () => {
           </div>
         </div>
       </div>
+      </fieldset>
     </div>
   );
 };

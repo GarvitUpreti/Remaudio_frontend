@@ -2,13 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useDispatch, useSelector } from "react-redux";
 import axios from "axios";
-import { logout, setUser, setGuestMode } from "./store/userSlice";
+import { setUser, setGuestMode } from "./store/userSlice";
 import { setPlaylists } from "./store/playlistSlice";
 import { setSongs } from "./store/songSlice";
 import { clearRefreshToken } from "./store/authSlice";
 import { store } from "./store";
-import { useHostMultiplay } from './hooks/useHostMultiplay';
-import { useFollowerMultiplay } from './hooks/useFollowerMultiplay';
+import { useMultiplay } from './hooks/useMultiplay';
 
 // Components
 import Sidebar from './components/Sidebar';
@@ -28,14 +27,13 @@ import GuestBanner from './components/GuestBanner';
 import tokenManager from './utils/tokenManager';
 
 const MultiplayProvider = ({ children }) => {
-  useHostMultiplay();
-  useFollowerMultiplay();
+  useMultiplay();
   return children;
 };
 
 const App = () => {
   const dispatch = useDispatch();
-  const { isAuthenticated, isGuest } = useSelector((state) => state.user);
+  const { isGuest } = useSelector((state) => state.user);
   const [loading, setLoading] = useState(true);
   const [showAuth, setShowAuth] = useState(false);
   const [authTrigger, setAuthTrigger] = useState(0); // ✅ NEW: Trigger re-fetch
@@ -44,15 +42,14 @@ const App = () => {
   // ✅ Setup token manager on app load
   useEffect(() => {
     tokenManager.setStore(store);
-    tokenManager.setupInterceptor(dispatch);
-  }, [dispatch]);
+    tokenManager.setupInterceptor();
+  }, []);
 
   // ✅ Session restoration logic with authTrigger dependency
   useEffect(() => {
     const token = localStorage.getItem("accessToken");
-    const userEmail = localStorage.getItem("userEmail");
 
-    if (!token || !userEmail) {
+    if (!token) {
       // ✅ Set guest mode instead of showing auth immediately
       dispatch(setGuestMode());
       dispatch(clearRefreshToken());
@@ -63,29 +60,22 @@ const App = () => {
     const restoreSession = async () => {
       try {
         setLoading(true);
-        const userRes = await axios.get(`${API_URL}/user/email/${userEmail}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const userId = userRes.data.id;
-        localStorage.setItem("userId", userId);
-
-        const [songsRes, playlistsRes] = await Promise.all([
-          axios.get(`${API_URL}/songs/user/${userId}`, {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-          axios.get(`${API_URL}/playlists/user/${userId}`, {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
+        const headers = { Authorization: `Bearer ${token}` };
+        const [userRes, songsRes, playlistsRes] = await Promise.all([
+          axios.get(`${API_URL}/user/me`, { headers }),
+          axios.get(`${API_URL}/songs/me`, { headers }),
+          axios.get(`${API_URL}/playlists/me`, { headers }),
         ]);
+        localStorage.setItem("userId", userRes.data.id);
 
         dispatch(setUser(userRes.data));
         dispatch(setSongs(songsRes.data));
         dispatch(setPlaylists(playlistsRes.data));
       } catch (err) {
         console.error("❌ Failed to restore session:", err);
+        // A 401 was already handled by the interceptor (refresh, or logout if that failed).
         if (err.response?.status !== 401) {
           dispatch(setGuestMode());
-          dispatch(clearRefreshToken());
         }
       } finally {
         setTimeout(() => setLoading(false), 800);

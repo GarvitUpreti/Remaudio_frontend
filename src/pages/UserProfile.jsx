@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
+import { defaultSong } from '../store/songSlice';
 import { updateUser } from '../store/userSlice';
 import defaultProfilePic from '../assets/default.png';
 import axios from 'axios';
 
 const UserProfile = () => {
   const { user } = useSelector((state) => state.user);
+  // Library stats come from the loaded songs/playlists, not the user record.
+  const userSongs = useSelector((state) => state.songs.list).filter((s) => s.id !== defaultSong.id);
+  const userPlaylists = useSelector((state) => state.playlists.list);
   const dispatch = useDispatch();
   
   const [isEditing, setIsEditing] = useState(false);
@@ -111,7 +115,7 @@ const UserProfile = () => {
 
       const accessToken = localStorage.getItem('accessToken');
       const response = await axios.patch(
-        `${API_URL}/user/${user.id}`,
+        `${API_URL}/user/me`,
         updateData,
         {
           headers: {
@@ -399,7 +403,7 @@ const UserProfile = () => {
                         </svg>
                       </div>
                       <div className="text-right">
-                        <div className="text-2xl sm:text-3xl font-bold">{user.songs?.length || 0}</div>
+                        <div className="text-2xl sm:text-3xl font-bold">{userSongs?.length || 0}</div>
                         <div className={`text-xs sm:text-sm ${isGuestUser ? 'text-gray-300' : 'text-blue-100'}`}>Songs</div>
                       </div>
                     </div>
@@ -419,7 +423,7 @@ const UserProfile = () => {
                         </svg>
                       </div>
                       <div className="text-right">
-                        <div className="text-2xl sm:text-3xl font-bold">{user.playlists?.length || 0}</div>
+                        <div className="text-2xl sm:text-3xl font-bold">{userPlaylists?.length || 0}</div>
                         <div className={`text-xs sm:text-sm ${isGuestUser ? 'text-gray-300' : 'text-purple-100'}`}>Playlists</div>
                       </div>
                     </div>
@@ -440,7 +444,7 @@ const UserProfile = () => {
                       </div>
                       <div className="text-right">
                         <div className="text-2xl sm:text-3xl font-bold">
-                          {user.songs?.reduce((total, song) => {
+                          {userSongs?.reduce((total, song) => {
                             const duration = song.duration || "0:00";
                             const [minutes, seconds] = duration.split(':').map(Number);
                             return total + (minutes || 0) + ((seconds || 0) / 60);
@@ -459,7 +463,7 @@ const UserProfile = () => {
                 <div className="mt-6 sm:mt-8">
                   <h3 className="text-lg font-semibold text-white mb-4">Recent Activity</h3>
                   <div className="space-y-2 sm:space-y-3 max-h-64 sm:max-h-80 overflow-y-auto">
-                    {user.songs?.slice(-3).reverse().map((song) => (
+                    {userSongs?.slice(-3).reverse().map((song) => (
                       <div key={song.id} className="flex items-center space-x-3 p-3 bg-gray-700 rounded-lg">
                         <div className="w-2 h-2 bg-blue-500 rounded-full flex-shrink-0"></div>
                         <div className="flex-1 min-w-0">
@@ -473,7 +477,7 @@ const UserProfile = () => {
                       </div>
                     ))}
                     
-                    {user.playlists?.slice(-2).reverse().map((playlist) => (
+                    {userPlaylists?.slice(-2).reverse().map((playlist) => (
                       <div key={`playlist-${playlist.id}`} className="flex items-center space-x-3 p-3 bg-gray-700 rounded-lg">
                         <div className="w-2 h-2 bg-purple-500 rounded-full flex-shrink-0"></div>
                         <div className="flex-1 min-w-0">
@@ -487,7 +491,7 @@ const UserProfile = () => {
                       </div>
                     ))}
 
-                    {(!user.songs || user.songs.length === 0) && (!user.playlists || user.playlists.length === 0) && (
+                    {(!userSongs || userSongs.length === 0) && (!userPlaylists || userPlaylists.length === 0) && (
                       <div className="text-center py-6 sm:py-8 text-gray-400">
                         <svg className="w-10 h-10 sm:w-12 sm:h-12 mx-auto mb-3 sm:mb-4 opacity-50" fill="currentColor" viewBox="0 0 24 24">
                           <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>

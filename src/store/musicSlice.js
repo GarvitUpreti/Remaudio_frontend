@@ -14,6 +14,7 @@ const initialState = {
     roomId: null,
     role: null, // 'host' | 'follower'
     isInMultiplayMode: false,
+    driftMs: null, // follower: estimated offset from host timeline (+ = ahead)
   }
 };
 
@@ -81,7 +82,12 @@ const musicSlice = createSlice({
       state.multiplay.isInMultiplayMode = true;
     },
     
+    setMultiplayDrift: (state, action) => {
+      state.multiplay.driftMs = action.payload;
+    },
+
     leaveMultiplayRoom: (state) => {
+      state.multiplay.driftMs = null;
       state.multiplay.isActive = false;
       state.multiplay.roomId = null;
       state.multiplay.role = null;
@@ -111,6 +117,7 @@ export const {
   playPreviousSong,
   setMultiplayRoom,
   leaveMultiplayRoom,
+  setMultiplayDrift,
   syncFromMultiplay,
 } = musicSlice.actions;
 

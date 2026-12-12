@@ -12,6 +12,17 @@ export const store = configureStore({
     user: userReducer,
     playlists: playlistReducer,
     songs: songReducer,
-    auth: authReducer, 
+    auth: authReducer,
   },
+});
+
+// Keep the refresh token in localStorage in step with Redux.
+// ponytail: same XSS exposure as the access token already in localStorage; an httpOnly cookie is the upgrade.
+let savedRefreshToken = store.getState().auth.refreshToken;
+store.subscribe(() => {
+  const token = store.getState().auth.refreshToken;
+  if (token === savedRefreshToken) return;
+  savedRefreshToken = token;
+  if (token) localStorage.setItem('refreshToken', token);
+  else localStorage.removeItem('refreshToken');
 });

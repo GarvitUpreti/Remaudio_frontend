@@ -1,5 +1,6 @@
 // store/playlistSlice.js
 import { createSlice } from "@reduxjs/toolkit";
+import { logout } from "./userSlice";
 
 const playlistSlice = createSlice({
   name: "playlists",
@@ -31,6 +32,12 @@ const playlistSlice = createSlice({
     setSelectedPlaylist: (state, action) => {
       state.selected = action.payload;
     },
+  },
+  extraReducers: (builder) => {
+    builder.addCase(logout, (state) => {
+      state.list = [];
+      state.selected = null;
+    });
   },
 });
 

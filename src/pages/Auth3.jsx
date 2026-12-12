@@ -39,49 +39,20 @@ const Auth3 = ({ onClose }) => {
     }
   };
 
-  // Helper function to fetch user info
-  const fetchUserInfo = async (userEmail, accessToken) => {
+  // Load the signed-in user's profile, songs and playlists into Redux.
+  const fetchUserInfo = async (accessToken) => {
     try {
-      const userRes = await axios.get(
-        `${API_URL}/user/email/${userEmail}`,
-        {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-        }
-      );
-      localStorage.setItem("userEmail", userEmail);
-      localStorage.setItem("userId", userRes.data.id);
-      console.log("user : ", userRes.data);
-      console.log("User id:", userRes.data.id);
-
-      // Load user's songs and playlists
-      console.log("🚀 Loading user's songs and playlists...");
-      const [songsResponse, playlistsResponse] = await Promise.all([
-        axios.get(`${API_URL}/songs/user/${userRes.data.id}`, {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        }),
-        axios.get(`${API_URL}/playlists/user/${userRes.data.id}`, {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        }),
+      const headers = { Authorization: `Bearer ${accessToken}` };
+      const [userRes, songsResponse, playlistsResponse] = await Promise.all([
+        axios.get(`${API_URL}/user/me`, { headers }),
+        axios.get(`${API_URL}/songs/me`, { headers }),
+        axios.get(`${API_URL}/playlists/me`, { headers }),
       ]);
+      localStorage.setItem("userId", userRes.data.id);
 
-      console.log("📦 Data loaded:", {
-        songs: songsResponse.data.length,
-        playlists: playlistsResponse.data.length,
-        user: userRes.data.email,
-      });
-
-      // ✅ Dispatch all data to Redux
       dispatch(setUser(userRes.data));
       dispatch(setSongs(songsResponse.data));
       dispatch(setPlaylists(playlistsResponse.data));
-
-      console.log("✅ All data dispatched to Redux:", {
-        user: userRes.data.email,
-        songsCount: songsResponse.data.length,
-        playlistsCount: playlistsResponse.data.length,
-      });
     } catch (error) {
       console.error("Error fetching user info:", error);
       setMessage("⚠️ Login successful but failed to fetch user info");
@@ -167,7 +138,7 @@ const Auth3 = ({ onClose }) => {
       localStorage.setItem("accessToken", access_token);
       dispatch(setRefreshToken(refresh_token));
 
-      await fetchUserInfo(googleEmail, access_token);
+      await fetchUserInfo(access_token);
       setMessage("✅ Success! You are logged in.");
 
       // ✅ Call onClose to trigger session restoration
@@ -193,7 +164,7 @@ const Auth3 = ({ onClose }) => {
         localStorage.setItem("accessToken", access_token);
         dispatch(setRefreshToken(refresh_token));
 
-        await fetchUserInfo(email, access_token);
+        await fetchUserInfo(access_token);
         setMessage("✅ Success! You are logged in.");
 
         // ✅ Call onClose to trigger session restoration
@@ -210,7 +181,7 @@ const Auth3 = ({ onClose }) => {
         localStorage.setItem("accessToken", access_token);
         dispatch(setRefreshToken(refresh_token));
 
-        await fetchUserInfo(email, access_token);
+        await fetchUserInfo(access_token);
         setMessage("✅ Account created successfully!");
 
         // ✅ Call onClose to trigger session restoration
@@ -336,6 +307,7 @@ const Auth3 = ({ onClose }) => {
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full p-4 bg-white/10 backdrop-blur-sm border border-white/20 rounded-2xl text-white placeholder-blue-200 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-transparent transition-all"
                   required
+                  minLength={isLogin ? undefined : 6}
                 />
                 <div className="absolute inset-y-0 right-0 flex items-center pr-4">
                   <svg

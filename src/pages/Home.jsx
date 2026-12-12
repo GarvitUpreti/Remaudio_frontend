@@ -4,6 +4,7 @@ import { useSelector } from "react-redux";
 
 const Home = () => {
   const navigate = useNavigate();
+  const handleCardClick = (path) => navigate(path);
   
   // ✅ Get data from separate Redux slices (not from user object)
   const songs = useSelector((state) => state.songs.list);

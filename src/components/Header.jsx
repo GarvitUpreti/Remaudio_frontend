@@ -1,26 +1,19 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { useSelector, useDispatch } from "react-redux"; // Add useDispatch here
+import { useSelector } from "react-redux";
 import logo from '../assets/remaudio_logo.png';
 import { useNavigate } from "react-router-dom";
-import { logout, setUser } from "../store/userSlice";
+import tokenManager from "../utils/tokenManager";
 
 const Header = ({ isSidebarOpen, setIsSidebarOpen }) => {
   const user = useSelector((state) => state.user.user);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const navigate = useNavigate();
-  const dispatch = useDispatch(); // Add this line
   const profileMenuRef = useRef(null); // Ref for the profile dropdown
 
+  // Revokes the refresh token server-side, clears tokens, and resets user data (see slices' logout handlers).
   const handleSignOut = () => {
-    // Clear localStorage
-    localStorage.removeItem('accessToken');
-    localStorage.removeItem('userId');
-
-    // Close dropdown
     setProfileMenuOpen(false);
-
-    // Navigate to login or home
-    dispatch(logout())
+    tokenManager.signOut();
   };
   const openProfile = () => {
     navigate('/userProfile');

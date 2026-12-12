@@ -1,6 +1,7 @@
 import { createSlice } from "@reduxjs/toolkit";
+import { logout } from "./userSlice";
 
-const defaultSong = {
+export const defaultSong = {
   id: 2,
   name: "Bye Bye Bye - Default Song, it will be removed as soon as you add your first song",
   audioURL: "https://res.cloudinary.com/dxkalcupm/video/upload/v1760184239/remaudio/songs/file_n70wnh.mp3",
@@ -59,6 +60,13 @@ const songSlice = createSlice({
     setCurrentSong: (state, action) => {
       state.current = action.payload;
     },
+  },
+  // Don't leave the previous user's library on screen after logout.
+  extraReducers: (builder) => {
+    builder.addCase(logout, (state) => {
+      state.list = [defaultSong];
+      state.current = null;
+    });
   },
 });
 

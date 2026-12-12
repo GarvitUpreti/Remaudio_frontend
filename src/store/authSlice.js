@@ -3,7 +3,8 @@ import { createSlice } from '@reduxjs/toolkit';
 const authSlice = createSlice({
   name: 'auth',
   initialState: {
-    refreshToken: null, // ✅ Store refresh token in memory only
+    // Persisted (see store/index.js) so a reload doesn't log the user out when the access token expires.
+    refreshToken: localStorage.getItem('refreshToken'),
     isRefreshing: false,
   },
   reducers: {

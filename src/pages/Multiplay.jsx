@@ -1,10 +1,53 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { useSocket } from '../contexts/SocketContext';
+import { useSocket, clientId } from '../contexts/SocketContext';
+import { getOutputOffsetMs, setOutputOffsetMs } from '../hooks/useMultiplay';
 import { setMultiplayRoom, leaveMultiplayRoom } from '../store/musicSlice';
-import { useHostMultiplay } from '../hooks/useHostMultiplay';
-import { useFollowerMultiplay } from '../hooks/useFollowerMultiplay';
 import { FiUsers, FiCopy, FiLogOut, FiMusic, FiSliders } from 'react-icons/fi';
+
+// Follower's estimated offset from the host. Excludes speaker/Bluetooth output delay.
+const SyncReadout = ({ driftMs }) => {
+  if (driftMs === null) return <p className="text-xs sm:text-sm text-gray-400 mt-2">Sync: waiting for playback</p>;
+  const abs = Math.abs(driftMs);
+  const color = abs <= 20 ? 'text-green-400' : abs <= 50 ? 'text-yellow-400' : 'text-red-400';
+  return (
+    <p className={`text-xs sm:text-sm font-mono mt-2 ${color}`} title="Estimated offset from the host (+ ahead / - behind)">
+      {abs <= 20 ? 'Synced' : 'Syncing'} {driftMs > 0 ? '+' : ''}{driftMs} ms
+    </p>
+  );
+};
+
+// Per-device speaker delay compensation, adjusted by ear. Saved on this device only.
+const OutputOffsetSlider = () => {
+  const [ms, setMs] = useState(getOutputOffsetMs);
+  const update = (value) => {
+    setMs(value);
+    setOutputOffsetMs(value);
+  };
+  return (
+    <div className="mt-4 text-left">
+      <label htmlFor="output-offset" className="flex justify-between text-xs sm:text-sm text-gray-300">
+        <span>Audio delay adjustment</span>
+        <span className="font-mono">{ms > 0 ? '+' : ''}{ms} ms</span>
+      </label>
+      <input
+        id="output-offset"
+        type="range"
+        min={-300}
+        max={300}
+        step={5}
+        value={ms}
+        onChange={(e) => update(Number(e.target.value))}
+        className="w-full"
+      />
+      <div className="flex justify-between text-xs text-gray-400">
+        <span>Sounds early</span>
+        <button type="button" onClick={() => update(0)} className="underline hover:text-gray-200">Reset</button>
+        <span>Sounds late (e.g. Bluetooth)</span>
+      </div>
+    </div>
+  );
+};
 
 const Multiplay = () => {
   const { socket, isConnected } = useSocket();
@@ -15,12 +58,17 @@ const Multiplay = () => {
   const [isCreating, setIsCreating] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  // Initialize hooks
-  useHostMultiplay();
-  useFollowerMultiplay();
-
   const generateRoomId = () => {
-    return `ROOM-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
+    return `ROOM-${Math.random().toString(36).slice(2, 8).padEnd(6, '0').toUpperCase()}`;
+  };
+
+  // Returns the server's { success, message }, or a timeout message.
+  const requestJoin = async (roomId, role) => {
+    try {
+      return await socket.timeout(5000).emitWithAck('join_room', { roomId, role, clientId });
+    } catch {
+      return { success: false, message: 'Server did not respond' };
+    }
   };
 
   const createRoom = async () => {
@@ -31,45 +79,38 @@ const Multiplay = () => {
 
     const roomId = generateRoomId();
     setIsCreating(true);
+    const res = await requestJoin(roomId, 'host');
+    setIsCreating(false);
 
-    socket.emit('join_room', { roomId, role: 'host' });
-
-    socket.once('join_status', (response) => {
-      setIsCreating(false);
-
-      if (response.message === 'joined') {
-        dispatch(setMultiplayRoom({ roomId, role: 'host' }));
-      } else {
-        alert(`Failed to create room: ${response.message}`);
-      }
-    });
+    if (res.success) {
+      dispatch(setMultiplayRoom({ roomId, role: 'host' }));
+    } else {
+      alert(`Failed to create room: ${res.message}`);
+    }
   };
 
-  const joinRoom = () => {
+  const joinRoom = async () => {
     if (!socket || !isConnected) {
       alert('Socket not connected. Please refresh the page.');
       return;
     }
 
-    if (!roomInput.trim()) {
+    const roomId = roomInput.trim().toUpperCase();
+    if (!roomId) {
       alert('Please enter a room ID');
       return;
     }
 
     setIsJoining(true);
+    const res = await requestJoin(roomId, 'follower');
+    setIsJoining(false);
 
-    socket.emit('join_room', { roomId: roomInput.trim().toUpperCase(), role: 'follower' });
-
-    socket.once('join_status', (response) => {
-      setIsJoining(false);
-
-      if (response.message === 'joined') {
-        dispatch(setMultiplayRoom({ roomId: roomInput.trim().toUpperCase(), role: 'follower' }));
-        setRoomInput('');
-      } else {
-        alert(`Failed to join room: ${response.message}`);
-      }
-    });
+    if (res.success) {
+      dispatch(setMultiplayRoom({ roomId, role: 'follower' }));
+      setRoomInput('');
+    } else {
+      alert(`Failed to join room: ${res.message}`);
+    }
   };
 
   const leaveRoom = () => {
@@ -255,7 +296,7 @@ const Multiplay = () => {
                     <p className="text-orange-400 font-medium text-sm sm:text-base">🎛️ Sync Tip</p>
                   </div>
                   <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">
-                    If followers are not synced, drag the music playback slider to any position to bring all follower devices in sync
+                    Followers stay in sync automatically, even after a network drop. Followers' player controls are locked while you host.
                   </p>
                 </div>
               )}
@@ -291,6 +332,8 @@ const Multiplay = () => {
                   <p className="text-xs sm:text-sm text-gray-300">
                     Your music is synced with the host's playback
                   </p>
+                  <SyncReadout driftMs={multiplay.driftMs} />
+                  <OutputOffsetSlider />
                 </div>
               )}
 

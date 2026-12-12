@@ -1,8 +1,8 @@
 import React, { useState, useRef, useEffect } from "react";
+import axios from "axios";
 import { useSelector, useDispatch } from "react-redux";
 import { removeSong, setSongs } from "../store/songSlice";
 import { updatePlaylist } from "../store/playlistSlice";
-import { updateUser } from "../store/userSlice";
 import AddToPlaylistModal from "../components/AddToPlaylistModal";
 import MarqueeText from "./MarqueeText";
 
@@ -78,32 +78,18 @@ const Song = ({ song, onPlay, isCurrentSong }) => {
     setMenuOpen(false);
 
     try {
-      const accessToken = localStorage.getItem('accessToken');
-      let response;
       if (parseInt(song.id) === DEFAULT_SONG_ID) {
         alert("Default song will disappear as soon as you upload your first personal song.");
         setIsDeleting(false);
         return;
-      } else {
-        response = await fetch(`${API_URL}/songs/${song.id}`, {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-        });
-
-        if (!response.ok) {
-          throw new Error('Failed to delete song');
-        }
       }
+
+      // axios (not fetch) so an expired token is refreshed by the interceptor.
+      await axios.delete(`${API_URL}/songs/${song.id}`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem('accessToken')}` },
+      });
 
       dispatch(removeSong(song.id));
-
-      if (user && user.songs) {
-        const updatedUserSongs = user.songs.filter(s => s.id !== song.id);
-        dispatch(updateUser({ songs: updatedUserSongs }));
-      }
 
       playlists.forEach(playlist => {
         if (playlist.songs && playlist.songs.some(s => s.id === song.id)) {
@@ -159,7 +145,6 @@ const Song = ({ song, onPlay, isCurrentSong }) => {
     setIsUpdating(true);
 
     try {
-      const accessToken = localStorage.getItem('accessToken');
       const updateData = {};
 
       if (editForm.name.trim() && editForm.name.trim() !== song.name.replace(/\.[^/.]+$/, "")) {
@@ -176,32 +161,14 @@ const Song = ({ song, onPlay, isCurrentSong }) => {
         return;
       }
 
-      const response = await fetch(`${API_URL}/songs/${song.id}`, {
-        method: 'PATCH',
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(updateData),
+      const { data: updatedSong } = await axios.patch(`${API_URL}/songs/${song.id}`, updateData, {
+        headers: { Authorization: `Bearer ${localStorage.getItem('accessToken')}` },
       });
-
-      if (!response.ok) {
-        throw new Error('Failed to update song');
-      }
-
-      const updatedSong = await response.json();
 
       const updatedSongsList = songs.map(s =>
         s.id === song.id ? updatedSong : s
       );
       dispatch(setSongs(updatedSongsList));
-
-      if (user && user.songs) {
-        const updatedUserSongs = user.songs.map(s =>
-          s.id === song.id ? updatedSong : s
-        );
-        dispatch(updateUser({ songs: updatedUserSongs }));
-      }
 
       playlists.forEach(playlist => {
         if (playlist.songs && playlist.songs.some(s => s.id === song.id)) {
