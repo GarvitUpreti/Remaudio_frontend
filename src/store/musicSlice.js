@@ -1,5 +1,15 @@
 // store/musicSlice.js
 import { createSlice } from '@reduxjs/toolkit';
+import { youtubeSong } from '../utils/youtube';
+
+// Index to move to in a YouTube playlist, or null to stop. `skip` ignores repeat-one (broken video).
+export const nextPlaylistIndex = (index, length, repeatMode, step, skip = false) => {
+  if (repeatMode === 'one' && !skip) return index;
+  const next = index + step;
+  if (next >= 0 && next < length) return next;
+  if (repeatMode === 'all') return (next + length) % length;
+  return step < 0 ? 0 : null;
+};
 
 const initialState = {
   songs: [],
@@ -15,6 +25,8 @@ const initialState = {
     role: null, // 'host' | 'follower'
     isInMultiplayMode: false,
     driftMs: null, // follower: estimated offset from host timeline (+ = ahead)
+    waitingFor: 0, // devices the room is waiting on (ad / buffering); host includes itself
+    needsTap: false, // follower: browser blocked autoplay, a tap is needed to start audio
   }
 };
 
@@ -41,7 +53,19 @@ const musicSlice = createSlice({
     setRepeatMode: (state, action) => {
       state.repeatMode = action.payload;
     },
-    playNextSong: (state) => {
+    // payload { skip: true } = skip an unplayable YouTube video even on repeat-one.
+    playNextSong: (state, action) => {
+      const playlist = state.currentSong?.playlist;
+      if (playlist) {
+        const i = nextPlaylistIndex(playlist.index, playlist.ids.length, state.repeatMode, 1, action?.payload?.skip);
+        if (i === null) {
+          state.isPlaying = false;
+          return;
+        }
+        state.currentSong = youtubeSong(playlist.ids[i], null, { ...playlist, index: i });
+        state.currentlyPlayingOn = 0;
+        return;
+      }
       if (!state.currentSong || state.songs.length === 0) return;
       
       const currentIndex = state.songs.findIndex(song => song.id === state.currentSong.id);
@@ -64,6 +88,13 @@ const musicSlice = createSlice({
       state.currentlyPlayingOn = 0;
     },
     playPreviousSong: (state) => {
+      const playlist = state.currentSong?.playlist;
+      if (playlist) {
+        const i = nextPlaylistIndex(playlist.index, playlist.ids.length, state.repeatMode === 'all' ? 'all' : 'none', -1);
+        state.currentSong = youtubeSong(playlist.ids[i], null, { ...playlist, index: i });
+        state.currentlyPlayingOn = 0;
+        return;
+      }
       if (!state.currentSong || state.songs.length === 0) return;
       
       const currentIndex = state.songs.findIndex(song => song.id === state.currentSong.id);
@@ -86,8 +117,20 @@ const musicSlice = createSlice({
       state.multiplay.driftMs = action.payload;
     },
 
+    // Partial update of { waitingFor, needsTap }.
+    setMultiplayStatus: (state, action) => {
+      Object.assign(state.multiplay, action.payload);
+    },
+
+    // Fill in a title that's only known after loading (YouTube), without restarting playback.
+    setCurrentSongName: (state, action) => {
+      if (state.currentSong?.id === action.payload.id) state.currentSong.name = action.payload.name;
+    },
+
     leaveMultiplayRoom: (state) => {
       state.multiplay.driftMs = null;
+      state.multiplay.waitingFor = 0;
+      state.multiplay.needsTap = false;
       state.multiplay.isActive = false;
       state.multiplay.roomId = null;
       state.multiplay.role = null;
@@ -118,6 +161,8 @@ export const {
   setMultiplayRoom,
   leaveMultiplayRoom,
   setMultiplayDrift,
+  setMultiplayStatus,
+  setCurrentSongName,
   syncFromMultiplay,
 } = musicSlice.actions;
 

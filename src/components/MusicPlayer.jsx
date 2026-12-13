@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { useSelector, useDispatch } from 'react-redux';
+import { useSelector, useDispatch, useStore } from 'react-redux';
 import MarqueeText from './MarqueeText';
 import '../styles/musicPlayer.css';
 import forward_5 from '../assets/forward_5.png';
@@ -13,7 +13,8 @@ import {
   playPreviousSong,
   setCurrentSong, // Add this action to clear current song
 } from '../store/musicSlice';
-import { AUDIO_ID } from '../hooks/useMultiplay';
+import { AUDIO_ID, mediaEvents } from '../utils/activeMedia';
+import YouTubeDock from './YouTubeDock';
 
 const MusicPlayer = () => {
   const dispatch = useDispatch();
@@ -28,7 +29,10 @@ const MusicPlayer = () => {
   // Followers mirror the host; their controls are locked and they never auto-advance.
   const isFollower = multiplay.isActive && multiplay.role === 'follower';
 
+  // The <audio> element, or the YouTube player wrapper (same interface) for YouTube songs.
   const audioRef = useRef(null);
+  const store = useStore();
+  const isYouTube = !!currentSong?.youtubeId;
   const [duration, setDuration] = useState(0);
   const [isSeeking, setIsSeeking] = useState(false);
 
@@ -80,6 +84,23 @@ const MusicPlayer = () => {
     } else {
       dispatch(playNextSong());
     }
+  };
+
+  // YouTube: wire the same handlers the <audio> element gets as props.
+  useEffect(() => {
+    if (!isYouTube) return;
+    const handlers = { timeupdate: handleTimeUpdate, loadeddata: handleLoadedMetadata, ended: handleEnded };
+    Object.entries(handlers).forEach(([type, fn]) => mediaEvents.addEventListener(type, fn));
+    return () => Object.entries(handlers).forEach(([type, fn]) => mediaEvents.removeEventListener(type, fn));
+  }); // every render, so the handlers see current state
+
+  // The YouTube player loads asynchronously: apply the current volume/play state once it's ready.
+  const handleYouTubeReady = (media) => {
+    audioRef.current = media;
+    if (!media) return;
+    const { currentVolume: volume, isPlaying: playing } = store.getState().music;
+    media.volume = volume;
+    if (playing) media.play();
   };
 
   const handleSeekStart = () => {
@@ -177,14 +198,18 @@ const MusicPlayer = () => {
         </svg>
       </button>
 
-      <audio
-        id={AUDIO_ID}
-        ref={audioRef}
-        src={currentSong.audioURL}
-        onTimeUpdate={handleTimeUpdate}
-        onLoadedMetadata={handleLoadedMetadata}
-        onEnded={handleEnded}
-      />
+      {isYouTube ? (
+        <YouTubeDock videoId={currentSong.youtubeId} onReady={handleYouTubeReady} />
+      ) : (
+        <audio
+          id={AUDIO_ID}
+          ref={audioRef}
+          src={currentSong.audioURL}
+          onTimeUpdate={handleTimeUpdate}
+          onLoadedMetadata={handleLoadedMetadata}
+          onEnded={handleEnded}
+        />
+      )}
 
       <fieldset disabled={isFollower} className={`min-w-0 ${isFollower ? 'opacity-60' : ''}`} title={isFollower ? 'Controlled by the room host' : undefined}>
       {/* Mobile Layout */}

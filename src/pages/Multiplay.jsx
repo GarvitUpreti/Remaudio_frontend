@@ -316,6 +316,12 @@ const Multiplay = () => {
                 </div>
               )}
 
+              {multiplay.waitingFor > 0 && (
+                <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-lg p-3 mb-6 text-yellow-200 text-xs sm:text-sm">
+                  ⏳ Room paused: waiting for {multiplay.waitingFor} device{multiplay.waitingFor > 1 ? 's' : ''} (ad or buffering). Everyone restarts together.
+                </div>
+              )}
+
               {/* Role-specific Messages */}
               {multiplay.role === 'host' && (
                 <div className="bg-green-500/10 border border-green-500/20 rounded-lg p-4 mb-6">
@@ -333,6 +339,9 @@ const Multiplay = () => {
                     Your music is synced with the host's playback
                   </p>
                   <SyncReadout driftMs={multiplay.driftMs} />
+                  {multiplay.needsTap && (
+                    <p className="text-xs sm:text-sm text-red-300 mt-2">Your browser blocked playback: tap the player once to start.</p>
+                  )}
                   <OutputOffsetSlider />
                 </div>
               )}

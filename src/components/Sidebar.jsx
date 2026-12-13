@@ -12,6 +12,7 @@ const Sidebar = ({ isOpen, onClose }) => {
     { path: '/playlists', icon: '📚', label: 'Playlists' },
     { path: '/upload', icon: '⬆️', label: 'Upload' },
     { path: '/multiplay', icon: '👥', label: 'Multiplay' },
+    { path: '/youtube', icon: '▶️', label: 'YouTube' },
     { path: '/userProfile', icon: '👤', label: 'Profile' },
     { path: '/developer', icon: '🛠️', label: `Developer's note` },
   ];

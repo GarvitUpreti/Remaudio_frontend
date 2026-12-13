@@ -1,19 +1,27 @@
 // src/hooks/useMultiplay.js
 // Host publishes a timeline: "song X was at `position` seconds at server time `atServerTime`".
-// Followers compute where playback should be now and steer their <audio> toward it.
+// Followers compute where playback should be now and steer their media toward it.
+//
+// Room-wide wait: if any device should be playing but its media time isn't moving (a YouTube ad,
+// buffering, a slow song load), it reports "stalled". The host then pauses the room, and once
+// everyone is ready it schedules a restart a moment ahead, so all devices start at the same instant.
 import { useEffect, useRef } from 'react';
 import { useDispatch, useSelector, useStore } from 'react-redux';
 import { useSocket, clientId } from '../contexts/SocketContext';
-import { syncFromMultiplay, leaveMultiplayRoom, setMultiplayDrift } from '../store/musicSlice';
+import { syncFromMultiplay, leaveMultiplayRoom, setMultiplayDrift, setMultiplayStatus } from '../store/musicSlice';
+import { getActiveMedia, mediaEvents } from '../utils/activeMedia';
 
-export const AUDIO_ID = 'remaudio-audio';
+export { AUDIO_ID } from '../utils/activeMedia';
+
 const HEARTBEAT_MS = 2000;
 const CORRECT_MS = 500;
 const DRIFT_OK = 0.015; // s: below the ear's echo threshold (~20-30ms), leave it alone
 const DRIFT_SEEK = 0.2; // s: too far to nudge, jump instead
+const SEEK_ONLY_MIN = 0.06; // s: players without fine speed control (some YouTube) can only seek
 const MAX_NUDGE = 0.1; // ±10% playbackRate cap, pitch is preserved by the browser
-
-const getAudio = () => document.getElementById(AUDIO_ID);
+const STALL_MS = 1500; // should be playing, but time hasn't moved for this long => stalled
+const GIVE_UP_MS = 30000; // a follower stalled this long stops holding the room (e.g. autoplay blocked)
+const START_LEAD_MS = 400; // restart after a wait is scheduled this far ahead so everyone starts together
 
 // Per-device output delay compensation, set by ear on the Multiplay page and kept on this device.
 // Positive = this device's speaker is late, so play that much earlier (e.g. Bluetooth).
@@ -27,6 +35,21 @@ export const expectedPosition = (s, now) =>
 
 // Proportional catch-up: close the gap over ~1s, capped at ±MAX_NUDGE. drift > 0 = ahead.
 export const nudgeRate = (drift) => 1 - Math.max(-MAX_NUDGE, Math.min(MAX_NUDGE, drift));
+
+// Tracks whether media that should be playing is actually advancing.
+export const createProgress = () => ({ pos: -1, at: 0 });
+export const resetProgress = (p, now) => {
+  p.pos = -1;
+  p.at = now;
+};
+export const isStalled = (p, time, now) => {
+  if (Math.abs(time - p.pos) > 0.05) {
+    p.pos = time;
+    p.at = now;
+    return false;
+  }
+  return now - p.at > STALL_MS;
+};
 
 export const useMultiplay = () => {
   const { socket, serverNow } = useSocket();
@@ -71,50 +94,128 @@ export const useMultiplay = () => {
     return () => socket.io.off('reconnect', rejoin);
   }, [socket, isActive, role, roomId, dispatch]);
 
-  // Host: publish on every media change plus a heartbeat.
+  // Host: publish on every media change plus a heartbeat; run the room-wide wait.
   useEffect(() => {
     if (!socket || !isActive || role !== 'host') return;
 
-    const send = () => {
-      const audio = getAudio();
-      const { currentSong, currentVolume, repeatMode } = store.getState().music;
-      socket.emit('playback_event', {
+    let followersWaiting = 0;
+    let selfStalled = false;
+    let holding = false;
+    let scheduled = null; // state of a scheduled restart, published until it starts
+    let startTimer = null;
+    const progress = createProgress();
+
+    const currentState = () => {
+      const media = getActiveMedia();
+      const { currentSong, currentVolume, repeatMode, isPlaying: intent } = store.getState().music;
+      return {
         song: currentSong,
-        isPlaying: !!audio && !audio.paused,
-        position: audio?.currentTime ?? 0,
+        intent, // what the host wants; isPlaying is what's actually happening right now
+        isPlaying: !!media && !media.paused && !holding,
+        position: media?.currentTime ?? 0,
         atServerTime: serverNow(),
         volume: currentVolume,
         repeatMode,
-      });
+        hold: holding,
+        waiting: followersWaiting + (selfStalled ? 1 : 0),
+      };
     };
-    const onMedia = (e) => e.target.id === AUDIO_ID && send();
-    const events = ['play', 'pause', 'seeked', 'volumechange', 'loadeddata'];
+    const send = () => socket.emit('playback_event', scheduled ?? currentState());
 
-    // Media events don't bubble, but they do pass through the capture phase.
-    events.forEach((ev) => document.addEventListener(ev, onMedia, true));
+    const updateHold = () => {
+      const media = getActiveMedia();
+      const intent = store.getState().music.isPlaying;
+      const shouldHold = intent && (followersWaiting > 0 || selfStalled);
+      dispatch(setMultiplayStatus({ waitingFor: shouldHold ? followersWaiting + (selfStalled ? 1 : 0) : 0 }));
+      if (shouldHold === holding) return;
+
+      holding = shouldHold;
+      clearTimeout(startTimer);
+      scheduled = null;
+      if (holding) {
+        if (media && !selfStalled) media.pause(); // never pause our own ad: it has to finish
+      } else if (media && intent) {
+        // Everyone is ready: restart together a moment from now.
+        media.pause();
+        scheduled = { ...currentState(), isPlaying: true, atServerTime: serverNow() + START_LEAD_MS };
+        startTimer = setTimeout(() => {
+          scheduled = null;
+          getActiveMedia()?.play().catch(() => {});
+          resetProgress(progress, performance.now());
+        }, START_LEAD_MS);
+      }
+      send();
+    };
+
+    const tick = () => {
+      const media = getActiveMedia();
+      const now = performance.now();
+      const trying = !!media && store.getState().music.isPlaying && !media.paused && !scheduled;
+      if (!trying) resetProgress(progress, now);
+      selfStalled = trying && isStalled(progress, media.currentTime, now);
+      updateHold();
+    };
+
+    const onMedia = (e) => {
+      // Play pressed during a wait: stay paused until the room restarts together.
+      if (e.type === 'play' && holding && !selfStalled) {
+        getActiveMedia()?.pause();
+        return;
+      }
+      send();
+    };
+    const onWaiting = ({ count }) => {
+      followersWaiting = count;
+      updateHold();
+    };
+
+    const events = ['play', 'pause', 'seeked', 'volumechange', 'loadeddata'];
+    events.forEach((type) => mediaEvents.addEventListener(type, onMedia));
+    socket.on('room_waiting', onWaiting);
     const heartbeat = setInterval(send, HEARTBEAT_MS);
+    const ticker = setInterval(tick, CORRECT_MS);
     send();
 
     return () => {
-      events.forEach((ev) => document.removeEventListener(ev, onMedia, true));
+      events.forEach((type) => mediaEvents.removeEventListener(type, onMedia));
+      socket.off('room_waiting', onWaiting);
       clearInterval(heartbeat);
+      clearInterval(ticker);
+      clearTimeout(startTimer);
+      dispatch(setMultiplayStatus({ waitingFor: 0 }));
     };
-  }, [socket, isActive, role, store, serverNow]);
+  }, [socket, isActive, role, store, serverNow, dispatch]);
 
-  // Follower: converge redux + <audio> onto the host timeline.
+  // Follower: converge redux + media onto the host timeline.
   useEffect(() => {
     if (!isActive) latestRef.current = null;
     if (!isActive || role !== 'follower') return;
 
+    let reportedStalled = false;
+    let stalledSince = 0;
+    let autoplayBlocked = false;
+    let startTimer = null;
+    let startFor = null;
+    const progress = createProgress();
+
+    const report = (stalled) => {
+      if (stalled === reportedStalled) return;
+      reportedStalled = stalled;
+      socket?.emit('member_status', { stalled });
+    };
+
     const correct = () => {
       const s = latestRef.current;
       if (!s) return;
-      const expected = expectedPosition(s, serverNow());
+      const nowServer = serverNow();
+      const nowLocal = performance.now();
+      const expected = expectedPosition(s, nowServer);
+      const intent = s.intent ?? s.isPlaying;
 
       const m = store.getState().music;
       if (
         m.currentSong?.id !== s.song?.id ||
-        m.isPlaying !== s.isPlaying ||
+        m.isPlaying !== intent ||
         m.currentVolume !== s.volume ||
         m.repeatMode !== s.repeatMode
       ) {
@@ -122,26 +223,63 @@ export const useMultiplay = () => {
           currentSong: s.song,
           currentVolume: s.volume,
           currentlyPlayingOn: expected,
-          isPlaying: s.isPlaying,
+          isPlaying: intent,
           repeatMode: s.repeatMode,
         }));
       }
 
-      const audio = getAudio();
-      if (!audio || audio.readyState < 2) return; // not loaded yet
+      const media = getActiveMedia();
+      const ready = !!media && media.readyState >= 2;
 
-      if (!s.isPlaying) {
-        if (!audio.paused) audio.pause();
-        audio.playbackRate = 1;
+      // Stalled: the room wants to play, we're trying (or still loading), and time isn't moving.
+      const trying = intent && (!ready || !media.paused);
+      if (!trying) resetProgress(progress, nowLocal);
+      const stalled = trying && isStalled(progress, media?.currentTime ?? 0, nowLocal);
+      stalledSince = stalled ? stalledSince || nowLocal : 0;
+      const gaveUp = stalled && nowLocal - stalledSince > GIVE_UP_MS;
+      report(stalled && !gaveUp);
+      dispatch(setMultiplayStatus({ waitingFor: s.hold ? s.waiting : 0, needsTap: gaveUp || autoplayBlocked }));
+
+      // Leave a stalled player alone: an ad has to run to its end.
+      if (stalled || !ready) {
         dispatch(setMultiplayDrift(null));
-        if (Math.abs(audio.currentTime - expected) > DRIFT_OK) audio.currentTime = expected;
         return;
       }
 
-      if (audio.paused) audio.play().catch(() => {}); // autoplay blocked: retried next tick
-      if (audio.paused || audio.seeking) return; // position isn't meaningful until it settles
-      const target = expected + getOutputOffsetMs() / 1000;
-      const drift = audio.currentTime - target;
+      if (!s.isPlaying) {
+        if (!media.paused) media.pause();
+        media.playbackRate = 1;
+        dispatch(setMultiplayDrift(null));
+        if (Math.abs(media.currentTime - expected) > DRIFT_OK) media.currentTime = expected;
+        return;
+      }
+
+      const offset = getOutputOffsetMs();
+
+      // Scheduled start: wait at the start position, then start at exactly the agreed moment.
+      if (nowServer < s.atServerTime) {
+        if (!media.paused) media.pause();
+        if (Math.abs(media.currentTime - s.position) > DRIFT_OK) media.currentTime = s.position;
+        if (startFor !== s.atServerTime) {
+          clearTimeout(startTimer);
+          startFor = s.atServerTime;
+          startTimer = setTimeout(() => {
+            getActiveMedia()?.play().catch(() => {});
+            resetProgress(progress, performance.now());
+          }, Math.max(0, s.atServerTime - nowServer - offset));
+        }
+        return;
+      }
+
+      if (media.paused) {
+        media.play().then(() => { autoplayBlocked = false; }, () => { autoplayBlocked = true; });
+        resetProgress(progress, nowLocal);
+      } else {
+        autoplayBlocked = false;
+      }
+      if (media.paused || media.seeking) return; // position isn't meaningful until it settles
+      const target = expected + offset / 1000;
+      const drift = media.currentTime - target;
       dispatch(setMultiplayDrift(Math.round(drift * 1000)));
 
       // Learn how far behind our jumps land, so the next one lands on target.
@@ -150,12 +288,14 @@ export const useMultiplay = () => {
         seekLeadRef.current = Math.max(0, Math.min(0.5, seekLeadRef.current - drift * 0.5));
       }
 
-      if (Math.abs(drift) > DRIFT_SEEK) {
-        audio.currentTime = target + seekLeadRef.current;
-        audio.playbackRate = 1;
+      const seekOnly = media.fineRate === false;
+      if (Math.abs(drift) > (seekOnly ? SEEK_ONLY_MIN : DRIFT_SEEK)) {
+        media.currentTime = target + seekLeadRef.current;
+        media.playbackRate = 1;
         justSeekedRef.current = true;
+        resetProgress(progress, nowLocal);
       } else {
-        audio.playbackRate = Math.abs(drift) > DRIFT_OK ? nudgeRate(drift) : 1;
+        media.playbackRate = !seekOnly && Math.abs(drift) > DRIFT_OK ? nudgeRate(drift) : 1;
       }
     };
 
@@ -165,8 +305,11 @@ export const useMultiplay = () => {
     return () => {
       socket?.off('sync_state', correct);
       clearInterval(timer);
-      const audio = getAudio();
-      if (audio) audio.playbackRate = 1;
+      clearTimeout(startTimer);
+      report(false);
+      dispatch(setMultiplayStatus({ waitingFor: 0, needsTap: false }));
+      const media = getActiveMedia();
+      if (media) media.playbackRate = 1;
     };
   }, [socket, isActive, role, store, dispatch, serverNow]);
 };

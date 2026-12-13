@@ -22,6 +22,7 @@ import Auth3 from './pages/Auth3';
 import LoadingScreen from './components/LoadingScreen';
 import UserProfile from './pages/UserProfile';
 import Multiplay from './pages/Multiplay';
+import YouTube from './pages/YouTube';
 import GuestBanner from './components/GuestBanner';
 
 import tokenManager from './utils/tokenManager';
@@ -158,6 +159,7 @@ const MainLayout = ({ onShowAuth }) => {
               <Route path="/developer" element={<DeveloperNote />} />
               <Route path="/userProfile" element={<UserProfile onShowAuth={onShowAuth} />} />
               <Route path="/multiplay" element={<Multiplay />} />
+              <Route path="/youtube" element={<YouTube />} />
               <Route path="*" element={<Navigate to="/" />} />
             </Routes>
           </div>
